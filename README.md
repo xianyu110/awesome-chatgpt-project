@@ -45,6 +45,8 @@
 提供 AI 接口聚合管理，能够轻松一站式接入各种 AI 服务
 
 - **网址**: https://link3.cc/maynorai
+- **TryAllAPI（模型 API）**: https://tryallapi.com — 一个 Key 调用 GPT-6.3 Astra / Claude Opus 5.6 / Gemini 等 278 个模型，OpenAI 兼容（Base URL `https://tryallapi.com/v1`）
+- **TryAllAPI 全模型实测汇总**: https://xianyu110.github.io/tryallapi-hub/ — 278 篇模型专文 + 真实操作截图，确认现在就能用
 
 ## 🌐 魔法上网工具
 
