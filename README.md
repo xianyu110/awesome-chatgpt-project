@@ -128,6 +128,13 @@ LinkAI 聚合了多模态模型，提供知识库、Agent 插件等增强服务�
 
 - **项目地址**: https://github.com/geekan/MetaGPT
 
+### Alook
+
+开源（Apache-2.0，1,700+ Stars）跨平台多人团队聊天与本地编程智能体协作工作空间（支持 macOS / Windows / Linux / 移动端 / Web）。人类成员席位永久免费（$0/seat），无需 AI 也可独立作为团队 IM 使用，同时支持通过本地 daemon 将 Codex、Claude Code、OpenCode 接入共享频道协作。
+
+- **项目地址**: https://github.com/alookai/alook
+- **官网**: https://alook.ai/chatgpt-group-chat
+
 ### FastGPT
 
 一个快速使用 ChatGPT 的平台。支持自定义 prompt 管理。支持构建专属知识库
