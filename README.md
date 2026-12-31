@@ -80,6 +80,12 @@ https://ivt03.qytaff.cc/register?aff=hxOvXni0
 
 - **官网**: https://ollama.com/
 
+### WareRushAI - AI 驱动的全渠道电商库存与供应链中台
+
+面向 Shopify 与多平台跨境卖家的 AI 电商库存预测、采购单自动化与仓储同步平台（Shopify Stocky 替代方案），支持通过 ChatGPT / MCP 管理库存与自动履约。
+
+- **官网**: https://warerushai.com/zh/alternatives/shopify-stocky
+
 ### ChatTTS
 
 ChatTTS 是专门为对话场景设计的文本转语音模型，例如 LLM 助手对话任务。它支持英文和中文两种语言。最大的模型使用了 10 万小时以上的中英文数据进行训练。在 HuggingFace 中开源的版本为 4 万小时训练且未 SFT 的版本。
