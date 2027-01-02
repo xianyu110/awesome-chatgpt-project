@@ -1,259 +1,321 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-链接检测脚本
-检测 README.md 中所有链接的有效性
+README 链接检测工具（修复版）
+
+修复点：
+1. 仅使用 Python 标准库，不再依赖 requests（原脚本在本机 / 新环境直接 ImportError）。
+2. URL 提取正则不再把尾随引号、中文逗号、中文右括号等并入 URL，消除大量假阳性。
+3. 忽略代码块与行内代码中的示例 URL，避免把占位地址当成真实链接。
+4. 对含中文等非 ASCII 字符的 URL 做 percent-encode，避免 UnicodeEncodeError。
+5. 区分「硬失效（HTTP 4xx/5xx）」与「网络异常（超时 / DNS / TLS）」：
+   - 只有 HTTP 4xx/5xx 计入 failed（写回 README 的失效数更可信）；
+   - 网络异常单独列为 unreachable，提示人工复查，不再误伤有效站点。
+6. JSON 保留原字段 total / success / failed / success_rate，兼容 auto-update.yml 的 jq 读取；
+   新增 hard_failed / unreachable / checked_at 等字段。
+
+用法：
+    python3 check_links.py
+    python3 check_links.py --file README.md --timeout 10 --workers 12
 """
 
+import argparse
+import json
 import re
-import requests
-from urllib.parse import urlparse
+import ssl
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
-import json
-import time
 
-# 配置
-TIMEOUT = 10  # 请求超时时间（秒）
-MAX_WORKERS = 10  # 并发线程数
-RETRY_TIMES = 2  # 重试次数
-
-# 用户代理，模拟浏览器访问
-HEADERS = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+DEFAULT_HEADERS = {
+    'User-Agent': (
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
+    ),
+    'Accept': 'text/html,application/xhtml+xml,image/avif,image/webp,*/*;q=0.8',
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
 }
 
-def extract_links_from_markdown(file_path):
-    """从 Markdown 文件中提取所有链接"""
+# 只清理明确不可能属于 URL 结尾的标点；保留括号以便 URL 内含 () 时不截断
+TRAILING_PUNCT = '.,;:!?\'"‘’“”.,;:!?，。；：！？、）》】』”’'
+# 行内裸 URL 允许的字符（排除空白、引号、尖括号、方括号、中文标点）
+BARE_URL_RE = re.compile(
+    r'(?<![A-Za-z0-9_./:-])(https?://[^\s<>"\'`\[\]（）【】《》，。；：！？、]+)',
+    re.IGNORECASE,
+)
+MD_LINK_RE = re.compile(r'!?\[([^\]]*)\]\(', re.IGNORECASE)
+
+
+def strip_code_blocks(content: str) -> str:
+    """用等长空白替换代码块与行内代码，保持原始偏移量不变。"""
+    out = list(content)
+    patterns = [r'```[\s\S]*?```', r'~~~[\s\S]*?~~~', r'`[^`\n]+`']
+    for pat in patterns:
+        for m in re.finditer(pat, content):
+            for i in range(m.start(), m.end()):
+                if out[i] != '\n':
+                    out[i] = ' '
+    return ''.join(out)
+
+
+def clean_url(url: str, trim_parens: bool = False) -> str:
+    url = url.strip().rstrip(TRAILING_PUNCT)
+    if trim_parens:
+        # 裸 URL 若被 (...) 包裹或尾随多余右括号，逐个去掉不平衡的 ')'
+        while url.endswith(')') and url.count(')') > url.count('('):
+            url = url[:-1].rstrip(TRAILING_PUNCT)
+    # 去掉 HTML 实体残留 &amp; 造成的伪参数
+    url = url.replace('&amp;', '&')
+    return url
+
+
+def mask_md_links(content: str) -> str:
+    """把已提取的 Markdown 链接整体替换为等长空格，避免裸 URL 扫描重复命中。"""
+    out = list(content)
+    for m in MD_LINK_RE.finditer(content):
+        i = m.end()
+        depth = 1
+        while i < len(content) and depth > 0:
+            if content[i] == '(':
+                depth += 1
+            elif content[i] == ')':
+                depth -= 1
+            i += 1
+        for k in range(m.start(), min(i, len(content))):
+            if out[k] != '\n':
+                out[k] = ' '
+    return ''.join(out)
+
+
+def encode_url(url: str) -> str:
+    """对路径/查询中的非 ASCII 字符做 percent-encode，避免 urllib 报错。"""
+    parts = urllib.parse.urlsplit(url)
+    path = urllib.parse.quote(parts.path, safe="/:@!$&'()*+,;=-._~%")
+    query = urllib.parse.quote(parts.query, safe="=&?/:@!$'()*+,;~-._%#")
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, parts.fragment))
+
+
+def extract_links_from_markdown(file_path: str) -> dict:
+    """提取 Markdown 中的唯一 URL -> 链接文本（自动去尾随标点、忽略代码）。"""
     with open(file_path, 'r', encoding='utf-8') as f:
-        content = f.read()
+        raw = f.read()
+    content = strip_code_blocks(raw)
+    found = {}
 
-    # 匹配 Markdown 链接格式 [text](url)
-    markdown_links = re.findall(r'\[([^\]]+)\]\(([^\)]+)\)', content)
+    # 1) Markdown 链接 [text](url)：用括号配对支持 URL 中含 ()
+    for m in MD_LINK_RE.finditer(content):
+        i = m.end()
+        depth = 1
+        start = i
+        while i < len(content) and depth > 0:
+            if content[i] == '(':
+                depth += 1
+            elif content[i] == ')':
+                depth -= 1
+            i += 1
+        url = clean_url(content[start:i - 1])
+        if url.lower().startswith(('http://', 'https://')):
+            found.setdefault(url, m.group(1).strip()[:80] or url[:80])
 
-    # 匹配纯 URL
-    url_pattern = r'https?://[^\s\)\]\>]+'
-    plain_urls = re.findall(url_pattern, content)
+    # 2) 裸 URL（屏蔽已解析的 Markdown 链接）
+    bare_content = mask_md_links(content)
+    for m in BARE_URL_RE.finditer(bare_content):
+        url = clean_url(m.group(0), trim_parens=True)
+        if url and url.lower().startswith(('http://', 'https://')) and url not in found:
+            found[url] = url[:80]
 
-    # 合并并去重
-    all_links = {}
+    return found
 
-    # 添加 Markdown 格式的链接
-    for text, url in markdown_links:
-        if url.startswith('http'):
-            all_links[url] = text
 
-    # 添加纯 URL（使用 URL 本身作为文本）
-    for url in plain_urls:
-        if url not in all_links:
-            all_links[url] = url
+def check_url(url: str, timeout: int, insecure: bool) -> dict:
+    """HEAD 优先，遇异常改用 GET 兜底；区分 HTTP 错误与网络异常。"""
+    target = encode_url(url)
+    ctx = ssl.create_default_context()
+    if insecure:
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
 
-    return all_links
-
-def check_url(url, retry=RETRY_TIMES):
-    """检查单个 URL 的有效性"""
-    for attempt in range(retry + 1):
+    last_err = None
+    for method in ('HEAD', 'GET'):
+        req = urllib.request.Request(target, headers=DEFAULT_HEADERS, method=method)
         try:
-            # 对于某些特殊域名，使用 HEAD 请求
-            response = requests.head(url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True)
-
-            # 如果 HEAD 请求失败，尝试 GET 请求
-            if response.status_code >= 400:
-                response = requests.get(url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=True)
-
-            status_code = response.status_code
-
-            if status_code < 400:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
                 return {
-                    'url': url,
                     'status': 'success',
-                    'status_code': status_code,
-                    'message': 'OK'
+                    'status_code': resp.status,
+                    'message': 'OK',
+                    'method': method,
                 }
-            else:
-                return {
-                    'url': url,
-                    'status': 'failed',
-                    'status_code': status_code,
-                    'message': f'HTTP {status_code}'
-                }
-
-        except requests.exceptions.Timeout:
-            if attempt < retry:
-                time.sleep(1)
+        except urllib.error.HTTPError as e:
+            # HEAD 被拒（405/403/501）时用 GET 再试一次
+            if method == 'HEAD' and e.code in (403, 405, 501):
+                last_err = e
                 continue
             return {
-                'url': url,
                 'status': 'failed',
-                'status_code': None,
-                'message': 'Timeout'
-            }
-        except requests.exceptions.ConnectionError:
-            if attempt < retry:
-                time.sleep(1)
-                continue
-            return {
-                'url': url,
-                'status': 'failed',
-                'status_code': None,
-                'message': 'Connection Error'
+                'status_code': e.code,
+                'message': f'HTTP {e.code}',
+                'method': method,
             }
         except Exception as e:
-            return {
-                'url': url,
-                'status': 'failed',
-                'status_code': None,
-                'message': str(e)
-            }
+            last_err = e
+            # HEAD 网络失败时仍给 GET 一次机会
+            continue
 
+    err_name = type(last_err).__name__ if last_err else 'UnknownError'
+    detail = str(last_err)[:100] if last_err else ''
     return {
-        'url': url,
-        'status': 'failed',
+        'status': 'unreachable',
         'status_code': None,
-        'message': 'Max retries reached'
+        'message': f'{err_name}: {detail}' if detail else err_name,
+        'method': 'HEAD/GET',
     }
 
-def check_links(links_dict):
-    """批量检测链接"""
+
+def check_links(links: dict, timeout: int, workers: int, insecure: bool) -> list:
     results = []
-    total = len(links_dict)
-
-    print(f"开始检测 {total} 个链接...\n")
-
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-        future_to_url = {
-            executor.submit(check_url, url): (url, text)
-            for url, text in links_dict.items()
+    total = len(links)
+    print(f'开始检测 {total} 个唯一链接（超时 {timeout}s，并发 {workers}）...\n', flush=True)
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {
+            executor.submit(check_url, url, timeout, insecure): (url, text)
+            for url, text in links.items()
         }
-
-        completed = 0
-        for future in as_completed(future_to_url):
-            url, text = future_to_url[future]
+        for n, future in enumerate(as_completed(futures), 1):
+            url, text = futures[future]
             try:
-                result = future.result()
-                result['text'] = text
-                results.append(result)
-
-                completed += 1
-                # 显示进度
-                status_icon = '✓' if result['status'] == 'success' else '✗'
-                print(f"[{completed}/{total}] {status_icon} {url[:80]}...")
-
+                item = future.result()
             except Exception as e:
-                results.append({
-                    'url': url,
-                    'text': text,
-                    'status': 'failed',
+                item = {
+                    'status': 'unreachable',
                     'status_code': None,
-                    'message': str(e)
-                })
-
+                    'message': f'CheckError: {e}',
+                    'method': '-',
+                }
+            item['url'] = url
+            item['text'] = text
+            results.append(item)
+            icon = {'success': '✓', 'failed': '✗', 'unreachable': '?'}[item['status']]
+            print(f'[{n}/{total}] {icon} {item["message"]:<28} {url[:90]}', flush=True)
+    results.sort(key=lambda x: x['url'])
     return results
 
-def generate_report(results, output_file='link_check_report.md'):
-    """生成检测报告"""
-    success_count = sum(1 for r in results if r['status'] == 'success')
-    failed_count = len(results) - success_count
-    success_rate = (success_count / len(results) * 100) if results else 0
 
-    # 按状态分类
-    failed_links = [r for r in results if r['status'] == 'failed']
+def md_table(rows: list, code_col: bool = False) -> str:
+    lines = ['| 序号 | 链接文本 | URL | 状态 |', '|------|---------|-----|------|']
+    for idx, r in enumerate(rows, 1):
+        text = str(r['text']).replace('|', '\\|')[:80]
+        url = r['url'].replace('|', '%7C')
+        url_cell = f'`{url}`' if code_col else url
+        lines.append(f'| {idx} | {text} | {url_cell} | {r["message"]} |')
+    return '\n'.join(lines)
 
-    # 生成 Markdown 报告
-    report = f"""# 链接检测报告
 
-**检测时间**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+def generate_report(results: list, output_file: str) -> dict:
+    ok = [r for r in results if r['status'] == 'success']
+    failed = [r for r in results if r['status'] == 'failed']
+    unreachable = [r for r in results if r['status'] == 'unreachable']
+    total = len(results)
+    rate = (len(ok) / total * 100) if total else 0.0
 
-## 📊 统计信息
+    now = datetime.now()
+    report = [
+        '# 链接检测报告',
+        '',
+        f'**检测时间**: {now.strftime("%Y-%m-%d %H:%M:%S")}',
+        '',
+        '## 📊 统计信息',
+        '',
+        f'- 总链接数（去重）: {total}',
+        f'- ✅ 有效链接: {len(ok)}',
+        f'- ❌ 硬失效（HTTP 4xx/5xx）: {len(failed)}',
+        f'- ⚠️ 网络异常（超时/DNS/TLS，需复查）: {len(unreachable)}',
+        f'- 成功率: {rate:.2f}%',
+        '',
+        '> 说明：仅 HTTP 4xx/5xx 计入硬失效；网络异常可能由本机或目标站临时波动导致，请人工复核后再决定是否删除。',
+        '',
+        '---',
+        '',
+        '## ❌ 硬失效链接列表',
+        '',
+    ]
 
-- 总链接数: {len(results)}
-- ✅ 有效链接: {success_count}
-- ❌ 失效链接: {failed_count}
-- 成功率: {success_rate:.2f}%
-
----
-
-## ❌ 失效链接列表
-
-"""
-
-    if failed_links:
-        report += "| 序号 | 链接文本 | URL | 错误信息 |\n"
-        report += "|------|---------|-----|----------|\n"
-
-        for idx, link in enumerate(failed_links, 1):
-            text = link['text'][:50] + '...' if len(link['text']) > 50 else link['text']
-            url = link['url'][:80] + '...' if len(link['url']) > 80 else link['url']
-            message = link['message']
-            report += f"| {idx} | {text} | {url} | {message} |\n"
+    if failed:
+        report.append(md_table(failed, code_col=True))
     else:
-        report += "🎉 所有链接都有效！\n"
+        report.append('🎉 未发现 HTTP 4xx/5xx 硬失效链接。')
 
-    report += "\n---\n\n## ✅ 有效链接列表\n\n"
+    report += ['', '---', '', '## ⚠️ 网络异常 / 需人工复查', '']
+    if unreachable:
+        report.append(md_table(unreachable, code_col=True))
+    else:
+        report.append('无')
 
-    success_links = [r for r in results if r['status'] == 'success']
-    if success_links:
-        report += f"共 {len(success_links)} 个有效链接\n\n"
-        report += "<details>\n<summary>点击展开查看</summary>\n\n"
-        report += "| 序号 | 链接文本 | URL | 状态码 |\n"
-        report += "|------|---------|-----|--------|\n"
+    report += ['', '---', '', '## ✅ 有效链接列表', '']
+    if ok:
+        report += [
+            f'共 {len(ok)} 个有效链接',
+            '',
+            '<details>',
+            '<summary>点击展开查看</summary>',
+            '',
+            md_table(ok),
+            '',
+            '</details>',
+        ]
+    else:
+        report.append('无')
 
-        for idx, link in enumerate(success_links, 1):
-            text = link['text'][:50] + '...' if len(link['text']) > 50 else link['text']
-            url = link['url'][:80] + '...' if len(link['url']) > 80 else link['url']
-            status_code = link.get('status_code', 'N/A')
-            report += f"| {idx} | {text} | {url} | {status_code} |\n"
-
-        report += "\n</details>\n"
-
-    # 保存报告
     with open(output_file, 'w', encoding='utf-8') as f:
-        f.write(report)
+        f.write('\n'.join(report) + '\n')
 
-    print(f"\n✅ 报告已生成: {output_file}")
-
-    # 同时保存 JSON 格式
     json_file = output_file.replace('.md', '.json')
+    summary = {
+        'check_time': now.isoformat(),
+        'total': total,
+        'success': len(ok),
+        'failed': len(failed),          # 硬失效，兼容原 auto-update.yml
+        'hard_failed': len(failed),
+        'unreachable': len(unreachable),
+        'success_rate': round(rate, 2),
+        'results': results,
+    }
     with open(json_file, 'w', encoding='utf-8') as f:
-        json.dump({
-            'check_time': datetime.now().isoformat(),
-            'total': len(results),
-            'success': success_count,
-            'failed': failed_count,
-            'success_rate': success_rate,
-            'results': results
-        }, f, ensure_ascii=False, indent=2)
+        json.dump(summary, f, ensure_ascii=False, indent=2)
 
-    print(f"✅ JSON 报告已生成: {json_file}")
+    print(
+        f'\n✅ 报告已生成: {output_file}\n'
+        f'   有效 {len(ok)} | 硬失效 {len(failed)} | 网络异常 {len(unreachable)} | 成功率 {rate:.2f}%'
+    )
+    return summary
 
-    return success_count, failed_count
 
 def main():
-    """主函数"""
-    readme_file = 'README.md'
+    parser = argparse.ArgumentParser(description='检测 Markdown 文件中的链接有效性')
+    parser.add_argument('--file', default='README.md', help='待检测的 Markdown 文件（默认 README.md）')
+    parser.add_argument('--timeout', type=int, default=10, help='单次请求超时秒数（默认 10）')
+    parser.add_argument('--workers', type=int, default=12, help='并发线程数（默认 12）')
+    parser.add_argument('--output', default='link_check_report.md', help='报告输出路径')
+    parser.add_argument('--insecure', action='store_true', help='跳过 TLS 证书校验（仅排障时使用）')
+    args = parser.parse_args()
 
-    print("=" * 60)
-    print("README.md 链接检测工具")
-    print("=" * 60)
-    print()
+    print('=' * 60)
+    print('README.md 链接检测工具（修复版）')
+    print('=' * 60)
+    print('\n📝 正在提取链接...')
+    links = extract_links_from_markdown(args.file)
+    print(f'✅ 提取到 {len(links)} 个唯一链接\n')
+    results = check_links(links, args.timeout, args.workers, args.insecure)
+    print('\n' + '=' * 60)
+    print('📊 生成检测报告...')
+    summary = generate_report(results, args.output)
+    if summary['hard_failed'] > 0:
+        print('\n❌ 存在硬失效链接，请查看报告中的「硬失效链接列表」。')
+    return 0
 
-    # 提取链接
-    print("📝 正在提取链接...")
-    links = extract_links_from_markdown(readme_file)
-    print(f"✅ 提取到 {len(links)} 个链接\n")
-
-    # 检测链接
-    results = check_links(links)
-
-    # 生成报告
-    print("\n" + "=" * 60)
-    print("📊 生成检测报告...")
-    success, failed = generate_report(results)
-
-    print("\n" + "=" * 60)
-    print(f"✅ 检测完成!")
-    print(f"   有效: {success} | 失效: {failed}")
-    print("=" * 60)
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

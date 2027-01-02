@@ -2,23 +2,33 @@ name: Auto Update Links and Timestamp
 
 on:
   schedule:
-    # 每天北京时间上午 9 点（UTC 1:00）执行
+    # 每天北京时间 09:00（UTC 01:00）
     - cron: '0 1 * * *'
-
-  # 允许手动触发
   workflow_dispatch:
 
-  # 每周一次全面检测（周日）
-  # - cron: '0 2 * * 0'
+# 显式声明写权限：原工作流未声明，默认只读令牌会导致 git push / gh issue create 失败
+permissions:
+  contents: write
+  issues: write
+
+# 避免并发运行互相覆盖报告与 README
+concurrency:
+  group: auto-update-links
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: '1'
 
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 1
 
       - name: Set up Python
@@ -27,90 +37,121 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
 
-      - name: Install dependencies
-        run: |
-          pip install requests
-
+      # 修复版 check_links.py 仅依赖标准库，无需 pip install requests
       - name: Check links
+        id: links
+        continue-on-error: true
         run: |
           echo "🔍 开始检测链接..."
-          python3 check_links.py
-        continue-on-error: true
+          python3 check_links.py --file README.md --output link_check_report.md --timeout 12 --workers 12
 
-      - name: Update README timestamp
+      - name: Collect check results
+        id: meta
         run: |
-          echo "⏰ 更新时间戳..."
+          if [ -f link_check_report.json ]; then
+            echo "total=$(jq -r '.total // 0' link_check_report.json)" >> "$GITHUB_OUTPUT"
+            echo "success=$(jq -r '.success // 0' link_check_report.json)" >> "$GITHUB_OUTPUT"
+            echo "failed=$(jq -r '.failed // 0' link_check_report.json)" >> "$GITHUB_OUTPUT"
+            echo "unreachable=$(jq -r '.unreachable // 0' link_check_report.json)" >> "$GITHUB_OUTPUT"
+            echo "rate=$(jq -r '.success_rate // 0' link_check_report.json)" >> "$GITHUB_OUTPUT"
+          else
+            echo "⚠️ 未生成 link_check_report.json，跳过本次统计"
+            echo "total=0" >> "$GITHUB_OUTPUT"
+            echo "success=0" >> "$GITHUB_OUTPUT"
+            echo "failed=0" >> "$GITHUB_OUTPUT"
+            echo "unreachable=0" >> "$GITHUB_OUTPUT"
+            echo "rate=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      # 仅检测成功才更新时间戳，避免把 README 状态误写成「未检测」
+      - name: Update README timestamp
+        if: steps.links.outcome == 'success'
+        run: |
+          echo "⏰ 更新时间戳与链接检测状态..."
           python3 update_readme_time.py
 
-      - name: Check for changes
-        id: changes
-        run: |
-          git diff --quiet . || echo "has_changes=true" >> $GITHUB_OUTPUT
-
       - name: Commit and push if changed
-        if: steps.changes.outputs.has_changes == 'true'
+        if: steps.links.outcome == 'success'
+        env:
+          TOTAL: ${{ steps.meta.outputs.total }}
+          SUCCESS: ${{ steps.meta.outputs.success }}
+          FAILED: ${{ steps.meta.outputs.failed }}
+          UNREACHABLE: ${{ steps.meta.outputs.unreachable }}
+          RATE: ${{ steps.meta.outputs.rate }}
         run: |
+          git add README.md link_check_report.md link_check_report.json
+          if git diff --cached --quiet; then
+            echo "✅ 无内容变化，跳过提交"
+            exit 0
+          fi
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-
-          git add README.md link_check_report.md link_check_report.json
-
-          # 生成提交信息
-          FAILED_COUNT=$(jq -r '.failed' link_check_report.json)
-          SUCCESS_COUNT=$(jq -r '.success' link_check_report.json)
-          TOTAL_COUNT=$(jq -r '.total' link_check_report.json)
-          SUCCESS_RATE=$(jq -r '.success_rate' link_check_report.json)
-
-          COMMIT_MSG="chore: 自动更新链接检测报告 [skip ci]
-
-📊 检测结果:
-- ✅ 有效链接: ${SUCCESS_COUNT}/${TOTAL_COUNT}
-- ❌ 失效链接: ${FAILED_COUNT}
-- 📈 成功率: ${SUCCESS_RATE}%
-
-🤖 由 GitHub Actions 自动更新"
-
-          git commit -m "$COMMIT_MSG"
+          git commit -m "chore: 自动更新链接检测报告 [skip ci]" \
+            -m "有效 ${SUCCESS}/${TOTAL}，硬失效 ${FAILED}，网络异常 ${UNREACHABLE}，成功率 ${RATE}%"
           git push
 
-      - name: Create issue for failed links
-        if: steps.changes.outputs.has_changes == 'true'
+      - name: Ensure issue labels
+        if: steps.links.outcome == 'success' && fromJSON(steps.meta.outputs.failed) > 0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 检查是否有失效链接
-          FAILED_COUNT=$(jq -r '.failed' link_check_report.json)
+          gh label create automated --color "ededed" --description "Automated issue" || true
+          gh label create links --color "d93f0b" --description "Link check" || true
 
-          if [ "$FAILED_COUNT" -gt 0 ]; then
-            echo "⚠️ 发现 ${FAILED_COUNT} 个失效链接，创建 Issue..."
+      # 复用同一条 open issue 每天更新正文，不再每天新建一条
+      - name: Create or update issue for hard-failed links
+        if: steps.links.outcome == 'success' && fromJSON(steps.meta.outputs.failed) > 0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TOTAL: ${{ steps.meta.outputs.total }}
+          SUCCESS: ${{ steps.meta.outputs.success }}
+          FAILED: ${{ steps.meta.outputs.failed }}
+          UNREACHABLE: ${{ steps.meta.outputs.unreachable }}
+          RATE: ${{ steps.meta.outputs.rate }}
+        run: |
+          ISSUE_BODY=$(mktemp)
+          {
+            echo "## 🔗 链接检测：硬失效提醒"
+            echo ""
+            echo "检测时间: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
+            echo ""
+            echo "### 📊 统计"
+            echo "- 总链接数: ${TOTAL}"
+            echo "- ✅ 有效: ${SUCCESS}"
+            echo "- ❌ 硬失效 (HTTP 4xx/5xx): ${FAILED}"
+            echo "- ⚠️ 网络异常（需人工复查，不计入失效）: ${UNREACHABLE}"
+            echo "- 📈 成功率: ${RATE}%"
+            echo ""
+            echo "### ❌ 硬失效链接"
+            jq -r '.results[] | select(.status=="failed") | "- [\(.text)](\(.url)) — \(.message)"' link_check_report.json
+            echo ""
+            echo "### ⚠️ 网络异常（可能为本机/目标站临时波动）"
+            jq -r '.results[] | select(.status=="unreachable") | "- \(.url) — \(.message)"' link_check_report.json
+            echo ""
+            echo "详细报告: [link_check_report.md](./link_check_report.md)"
+            echo ""
+            echo "---"
+            echo "🤖 由 GitHub Actions 自动更新；硬失效清零后本 Issue 会自动关闭。"
+          } > "$ISSUE_BODY"
 
-            # 创建 Issue 内容
-            ISSUE_TITLE="🔗 发现 ${FAILED_COUNT} 个失效链接需要修复"
-            ISSUE_BODY="## 链接检测报告
-
-检测时间: $(date '+%Y-%m-%d %H:%M:%S')
-
-### 📊 统计信息
-- 总链接数: $(jq -r '.total' link_check_report.json)
-- ✅ 有效链接: $(jq -r '.success' link_check_report.json)
-- ❌ 失效链接: ${FAILED_COUNT}
-- 成功率: $(jq -r '.success_rate' link_check_report.json)%
-
-### ❌ 失效链接列表
-
-$(jq -r '.results[] | select(.status=="failed") | "- [\(.text)](\(.url)) - 错误: \(.message)"' link_check_report.json)
-
-### 📋 详细报告
-查看完整报告: [link_check_report.md](./link_check_report.md)
-
----
-🤖 此 Issue 由 GitHub Actions 自动创建"
-
-            # 使用 gh CLI 创建 Issue
-            echo "$ISSUE_BODY" | gh issue create \
-              --title "$ISSUE_TITLE" \
-              --body-file - \
-              --label "automated,links" || true
+          EXISTING=$(gh issue list --state open --label automated --label links --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue edit "$EXISTING" --body-file "$ISSUE_BODY"
+            echo "✅ 已更新 Issue #${EXISTING}"
           else
-            echo "✅ 所有链接都正常"
+            gh issue create --title "🔗 链接检测：发现 ${FAILED} 个硬失效链接" --body-file "$ISSUE_BODY" --label "automated,links"
+            echo "✅ 已创建新 Issue"
           fi
+          rm -f "$ISSUE_BODY"
+
+      # 硬失效清零后自动关闭之前的提醒 issue
+      - name: Close resolved link issue
+        if: steps.links.outcome == 'success' && fromJSON(steps.meta.outputs.failed) == 0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          EXISTING=$(gh issue list --state open --label automated --label links --json number --jq '.[].number')
+          for n in $EXISTING; do
+            gh issue close "$n" --comment "✅ 最新检测已无 HTTP 4xx/5xx 硬失效链接。"
+            echo "✅ 已关闭 Issue #${n}"
+          done
