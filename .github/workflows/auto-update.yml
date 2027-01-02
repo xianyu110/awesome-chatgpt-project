@@ -31,11 +31,12 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 1
 
+      # 不能开启 cache: 'pip'：本仓库无 requirements.txt / pyproject.toml，
+      # setup-python 会因找不到依赖清单直接失败（原工作流两次 failure 的真正原因）
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          cache: 'pip'
 
       # 修复版 check_links.py 仅依赖标准库，无需 pip install requests
       - name: Check links
