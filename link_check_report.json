@@ -1,11 +1,11 @@
 {
-  "check_time": "2027-01-02T13:38:08.691620",
+  "check_time": "2027-01-02T05:48:31.642179",
   "total": 130,
-  "success": 108,
-  "failed": 3,
-  "hard_failed": 3,
-  "unreachable": 19,
-  "success_rate": 83.08,
+  "success": 121,
+  "failed": 5,
+  "hard_failed": 5,
+  "unreachable": 4,
+  "success_rate": 93.08,
   "results": [
     {
       "status": "success",
@@ -16,10 +16,10 @@
       "text": "http://chatppt.yoo-ai.com/?share_code=148936"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error timed out>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "http://promptperfect.jina.ai",
       "text": "http://promptperfect.jina.ai"
     },
@@ -64,10 +64,10 @@
       "text": "https://blog.csdn.net/xianyu120/article/details/128930285"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error [WinError 10054] 远程主机强迫关闭了一个现有的连接。>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 204,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://chatdoc.com/",
       "text": "https://chatdoc.com/"
     },
@@ -80,42 +80,42 @@
       "text": "https://chatexcel.com/"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error timed out>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://chrome.google.com/webstore/detail/aiprm-for-chatgpt/ojnbohmppadfgpejeebfnmnknjdlckgj/related",
       "text": "https://chrome.google.com/webstore/detail/aiprm-for-chatgpt/ojnbohmppadfgpejeebf"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error timed out>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://chrome.google.com/webstore/detail/bili-insight%EF%BC%8C%E6%B4%9E%E5%AF%9Fb%E7%AB%99%E8%A7%86%E9%A2%91%E5%86%85%E5%AE%B9%E6%8F%92%E4%BB%B6/akodljjoaekbfjacabnihcbcbioidnfg?hl=zh-CN",
       "text": "https://chrome.google.com/webstore/detail/bili-insight%EF%BC%8C%E6%B4%9E%E5%AF%9"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error timed out>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://chrome.google.com/webstore/detail/chatgpt-prompt-genius/jjdnakkfjnnbbckhifcfchagnpofjffo",
       "text": "https://chrome.google.com/webstore/detail/chatgpt-prompt-genius/jjdnakkfjnnbbckh"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error timed out>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://chrome.google.com/webstore/detail/extractgpt/jkienildijlphoalpepaipkcoafbmbdc",
       "text": "https://chrome.google.com/webstore/detail/extractgpt/jkienildijlphoalpepaipkcoaf"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error timed out>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://chrome.google.com/webstore/detail/webchatgpt-chatgpt-with-i/lpfemeioodjbpieminkklglpmhlngfcn",
       "text": "https://chrome.google.com/webstore/detail/webchatgpt-chatgpt-with-i/lpfemeioodjb"
     },
@@ -152,10 +152,10 @@
       "text": "https://fast.uc.cn/s/88e20158c6b44"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error timed out>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://fastgpt.run?inviterId=6459e154205a3ce6fcd97bf8",
       "text": "https://fastgpt.run?inviterId=6459e154205a3ce6fcd97bf8"
     },
@@ -459,7 +459,7 @@
       "status": "success",
       "status_code": 200,
       "message": "OK",
-      "method": "GET",
+      "method": "HEAD",
       "url": "https://github.com/user-attachments/assets/0e3b34f4-be70-4e1d-90bf-bb44f67dc4e8",
       "text": "https://github.com/user-attachments/assets/0e3b34f4-be70-4e1d-90bf-bb44f67dc4e8"
     },
@@ -760,18 +760,18 @@
       "text": "https://gptzero.me/"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error timed out>",
-      "method": "HEAD/GET",
+      "status": "failed",
+      "status_code": 404,
+      "message": "HTTP 404",
+      "method": "HEAD",
       "url": "https://greasyfork.org/zh-CN/scripts/461220-powerful-bing-chat-ai",
       "text": "https://greasyfork.org/zh-CN/scripts/461220-powerful-bing-chat-ai"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error [WinError 10061] 由于目标计算机积极拒绝，无法连接。>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://huggingface.co/spaces/merve/ChatGPT-prompt-generator",
       "text": "https://huggingface.co/spaces/merve/ChatGPT-prompt-generator"
     },
@@ -834,7 +834,7 @@
     {
       "status": "unreachable",
       "status_code": null,
-      "message": "URLError: <urlopen error [Errno 11001] getaddrinfo failed>",
+      "message": "URLError: <urlopen error [Errno -5] No address associated with hostname>",
       "method": "HEAD/GET",
       "url": "https://linklearner.com/home",
       "text": "https://linklearner.com/home"
@@ -872,9 +872,9 @@
       "text": "https://ollama.com/"
     },
     {
-      "status": "success",
-      "status_code": 200,
-      "message": "OK",
+      "status": "failed",
+      "status_code": 412,
+      "message": "HTTP 412",
       "method": "HEAD",
       "url": "https://space.bilibili.com/399102586",
       "text": "https://space.bilibili.com/399102586"
@@ -896,18 +896,18 @@
       "text": "https://tryallapi.com"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error [WinError 10054] 远程主机强迫关闭了一个现有的连接。>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://twitter.com/gabe_ragland/status/1599466486422470656",
       "text": "https://twitter.com/gabe_ragland/status/1599466486422470656"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error [WinError 10054] 远程主机强迫关闭了一个现有的连接。>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://twitter.com/marcelpociot/status/1599180144551526400",
       "text": "demo"
     },
@@ -946,7 +946,7 @@
     {
       "status": "unreachable",
       "status_code": null,
-      "message": "URLError: <urlopen error [Errno 11001] getaddrinfo failed>",
+      "message": "URLError: <urlopen error [Errno -2] Name or service not known>",
       "method": "HEAD/GET",
       "url": "https://www.b1ng.chat/",
       "text": "https://www.b1ng.chat/"
@@ -960,10 +960,10 @@
       "text": "https://www.chatbase.co/"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error timed out>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://www.chatpdf.com/",
       "text": "https://www.chatpdf.com/"
     },
@@ -976,18 +976,18 @@
       "text": "https://www.cnblogs.com/stulzq/p/17271937.html"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error [WinError 10054] 远程主机强迫关闭了一个现有的连接。>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://www.cursor.so/",
       "text": "https://www.cursor.so/"
     },
     {
-      "status": "unreachable",
-      "status_code": null,
-      "message": "URLError: <urlopen error timed out>",
-      "method": "HEAD/GET",
+      "status": "success",
+      "status_code": 200,
+      "message": "OK",
+      "method": "HEAD",
       "url": "https://www.dageyun.net/#/register?code=5oNksakW",
       "text": "https://www.dageyun.net/#/register?code=5oNksakW"
     },
@@ -1002,7 +1002,7 @@
     {
       "status": "unreachable",
       "status_code": null,
-      "message": "URLError: <urlopen error [Errno 11001] getaddrinfo failed>",
+      "message": "URLError: <urlopen error [Errno -2] Name or service not known>",
       "method": "HEAD/GET",
       "url": "https://www.ikun.run/aff/FQYOYHZM",
       "text": "https://www.ikun.run/aff/FQYOYHZM"
@@ -1025,7 +1025,7 @@
     },
     {
       "status": "success",
-      "status_code": 200,
+      "status_code": 202,
       "message": "OK",
       "method": "HEAD",
       "url": "https://www.planttext.com/",
